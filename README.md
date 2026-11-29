@@ -82,7 +82,7 @@ Failures retain partial results and continue; Ctrl+C stops the experiment.
 Cleanup failures preserve recovery state for `down` and stop further scheduling.
 Reports can be regenerated offline.
 
-Every run also generates `reports_v2/report.pdf`, combining two pages per
+Every run also generates `reports_v2/report.pdf`, combining three pages per
 benchmark, plus separate chart PNGs under `reports_v2/images/<benchmark>/`, each
 PDF page as a PNG under `reports_v2/pages/`, and per-trial `summary.csv` and
 `summary.json`. The seven charts compare query
@@ -90,10 +90,23 @@ latency, prefix-cache hit rate, mean time to first token, logical prompt tokens,
 uncached prefix-query tokens, completed internal LLM requests, and generated
 tokens. Prompt tokens and completed requests are stacked by engine. Scenario
 bars average successful trials; repeated trials appear as individual points.
+The third page plots sampled leader CPU usage, the busiest observed GPU, and
+running or waiting vLLM requests. The timelines use independent sampling clocks.
 The existing `reports/` output is still generated.
 
 Use `vllm_bench report <run-directory>` to regenerate both report folders from
 saved results without starting services.
+
+```bash
+vllm_bench view_reports
+vllm_bench view_reports --reports /path/to/saved/results
+```
+
+`view_reports` searches `./results` by default and opens a local
+`report-viewer.html` in your browser. Filter saved reports by folder,
+benchmark, hardware, or trial status. Each row shows mean query latency for
+successful repeats of each scenario and links to the PDF and available CSV.
+The hardware filter uses saved configuration and GPU samples where available.
 
 `--current-dir /path/to/project` works before or after any command and sets the
 root for config lookup, scripts, snapshots, runtime state, and results. Relative
@@ -282,6 +295,12 @@ seconds. The model-cache volume mounts at `/mnt/vllm-bench-cache`; the provider
 points `HF_HOME`, `VLLM_CACHE_ROOT`, and `XDG_CACHE_HOME` there. This keeps the
 mount separate from cache files already baked into the service image. Pin the registry image digest for reproducible runs: Modal can cache
 mutable tags after the registry image changes.
+
+If Modal reports insufficient capacity while creating a sandbox, the provider
+retries for up to two hours by default. Set `modal.capacity_retry_timeout` to
+another number of seconds, or `0` to disable retries. Each allocation attempt can
+itself block, so the total wait can exceed the retry window by one attempt.
+Press Ctrl+C to stop waiting.
 
 Project snapshots and client-generated dataset files are uploaded. Benchmark
 scripts, metrics collection, and reports execute locally using HTTPS tunnels.

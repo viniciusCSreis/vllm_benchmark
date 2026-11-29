@@ -16,10 +16,25 @@ from vllm_bench.cli import main
 from vllm_bench.config import load_config
 from vllm_bench.contracts import Trial
 from vllm_bench.providers import stop_saved
-from vllm_bench.providers.modal import ModalProvider
+from vllm_bench.providers.modal import ModalProvider, create_sandbox
 
 
 class ModalTests(unittest.TestCase):
+    def test_capacity_retry_and_other_errors(self):
+        sdk = MagicMock()
+        error = RuntimeError("Insufficient capacity to create sandbox.")
+        sandbox = object()
+        sdk.Sandbox.create.side_effect = [error, sandbox]
+        with patch("vllm_bench.providers.modal.time.sleep") as sleep:
+            self.assertIs(create_sandbox(sdk, 7200, gpu="L40S:8"), sandbox)
+            sleep.assert_called_once_with(30)
+        sdk.Sandbox.create.side_effect = RuntimeError("Invalid GPU")
+        with self.assertRaisesRegex(RuntimeError, "Invalid GPU"):
+            create_sandbox(sdk, 7200)
+        sdk.Sandbox.create.side_effect = error
+        with self.assertRaisesRegex(RuntimeError, "Insufficient capacity"):
+            create_sandbox(sdk, 0)
+
     def tearDown(self):
         bench_util._context.cache_clear()
 

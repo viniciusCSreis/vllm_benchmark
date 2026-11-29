@@ -44,6 +44,7 @@ class ModalSettings(ConfigModel):
     cpu: float = Field(default=8, gt=0)
     memory: int = Field(default=16384, gt=0)
     timeout: int = Field(default=14400, gt=0, le=86400)
+    capacity_retry_timeout: int = Field(default=7200, ge=0)
     cache_volume: str = "vllm-bench-model-cache"
     volumes: dict[str, str] = Field(default_factory=dict)
     """Extra existing Volumes, keyed by absolute container mount path."""

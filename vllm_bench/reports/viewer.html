@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vLLM Bench Reports</title>
+<style>
+  :root { color-scheme: light; font: 14px/1.45 system-ui, sans-serif; color: #20313b; background: #f4f7f8; }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  main { max-width: 88rem; margin: 0 auto; padding: 2.5rem clamp(1rem, 4vw, 3rem); }
+  h1 { margin: 0 0 1.5rem; font-size: 2rem; letter-spacing: -.04em; }
+  .filters { display: grid; grid-template-columns: 2fr repeat(3, 1fr); gap: .85rem; }
+  label { display: grid; gap: .3rem; font-weight: 650; }
+  select { min-width: 0; width: 100%; padding: .58rem .65rem; border: 1px solid #abbcc2; border-radius: .4rem; background: white; color: inherit; font: inherit; font-weight: 450; }
+  :focus-visible { outline: 2px solid #086f69; outline-offset: 3px; }
+  #count { color: #49616c; margin: 1.2rem 0 .5rem; }
+  .table { background: #fff; border: 1px solid #d7e2e6; border-radius: .55rem; overflow: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: .8rem .85rem; text-align: left; vertical-align: top; }
+  thead { background: #e8f0f2; }
+  th { font-size: .85rem; }
+  td { border-top: 1px solid #e3ebee; }
+  tr:hover td { background: #f5fafb; }
+  .run { overflow-wrap: anywhere; font-weight: 620; min-width: 11rem; }
+  .latency { min-width: 14rem; }
+  .chips { display: flex; flex-wrap: wrap; gap: .3rem; }
+  .chip { display: inline-block; background: #edf5f4; border-radius: .3rem; padding: .15rem .4rem; font-size: .83rem; white-space: nowrap; }
+  .chip strong, .status { font-variant-numeric: tabular-nums; }
+  .status { white-space: nowrap; }
+  .muted { color: #526774; }
+  .failed { color: #a03828; }
+  a { color: #076861; font-weight: 650; }
+  .files { white-space: nowrap; }
+  #empty { padding: 1rem; margin: 0; }
+  @media (max-width: 700px) { .filters { grid-template-columns: 1fr 1fr; } }
+</style>
+<main>
+  <h1>vLLM Bench Reports</h1>
+  <div class="filters">
+    <label>Folder<select id="folders"><option value="">All folders</option></select></label>
+    <label>Benchmark<select id="benchmark"><option value="">All benchmarks</option></select></label>
+    <label>Hardware<select id="hardware"><option value="">All hardware</option></select></label>
+    <label>Trial status<select id="status">
+      <option value="">All statuses</option>
+      <option value="ok">Has successful trials</option>
+      <option value="failed">Has failed trials</option>
+      <option value="cancelled">Has cancelled trials</option>
+      <option value="incomplete">No successful trials</option>
+    </select></label>
+  </div>
+  <p id="count" role="status" aria-live="polite"></p>
+  <div class="table">
+    <table>
+      <thead><tr>
+        <th scope="col">Run</th><th scope="col">Benchmark</th><th scope="col">Hardware</th>
+        <th scope="col">Trials</th><th scope="col">Mean query latency</th><th scope="col">Files</th>
+      </tr></thead>
+      <tbody id="reports"></tbody>
+    </table>
+    <p id="empty" hidden></p>
+  </div>
+</main>
+<script type="application/json" id="report-data">__REPORT_DATA__</script>
+<script>
+  const reports = JSON.parse(document.getElementById("report-data").textContent);
+  const rows = document.getElementById("reports");
+  const filters = ["folders", "benchmark", "hardware", "status"].map(id => document.getElementById(id));
+  const [folder, benchmark, hardware, status] = filters;
+  const seconds = new Intl.NumberFormat("en", {maximumFractionDigits: 2});
+
+  for (const filter of [folder, benchmark, hardware]) {
+    const options = [...new Set(reports.flatMap(report => report[filter.id]))].sort();
+    for (const value of options) filter.add(new Option(value, value));
+  }
+
+  function el(tag, text, cssClass) {
+    const node = document.createElement(tag);
+    if (text) node.textContent = text;
+    if (cssClass) node.className = cssClass;
+    return node;
+  }
+
+  function reportRow(report) {
+    const row = el("tr");
+    const run = el("td", "", "run");
+    const parts = report.run.split("/");
+    for (const [index, part] of parts.entries()) {
+      if (index) run.append("/", el("wbr"));
+      run.append(part);
+    }
+    row.append(run, el("td", report.benchmark), el("td", report.hardware_label));
+    const trials = el("td", "", "status");
+    trials.append(el("div", report.total ? `${report.ok} / ${report.total} successful` : "Status unavailable"));
+    if (report.failed) trials.append(el("div", `${report.failed} failed`, "failed"));
+    if (report.cancelled) trials.append(el("div", `${report.cancelled} cancelled`, "muted"));
+    row.append(trials);
+
+    const latency = el("td", "", "latency");
+    const chips = el("div", "", "chips");
+    for (const result of report.latencies) {
+      const name = result.scenario.replaceAll("_", " ");
+      const chip = el("span", `${name.charAt(0).toUpperCase()}${name.slice(1)} `, "chip");
+      chip.append(el("strong", result.seconds === null ? "—" : `${seconds.format(result.seconds)} s`));
+      chips.append(chip);
+    }
+    latency.append(chips.childElementCount ? chips : el("span", "Unavailable", "muted"));
+    row.append(latency);
+
+    const links = el("td", "", "files");
+    for (const [label, path] of [["PDF", report.pdf], ["CSV", report.csv]]) {
+      if (!path) continue;
+      if (links.childElementCount) links.append(" · ");
+      const anchor = el("a", label);
+      anchor.href = path;
+      if (label === "PDF") {
+        anchor.target = "_blank";
+        anchor.rel = "noopener";
+      }
+      links.append(anchor);
+    }
+    row.append(links);
+    return row;
+  }
+
+  function render() {
+    const matching = reports.filter(report =>
+      (!folder.value || report.folders.includes(folder.value)) &&
+      (!benchmark.value || benchmark.value === report.benchmark) &&
+      (!hardware.value || hardware.value === report.hardware) &&
+      (!status.value || (status.value === "incomplete"
+        ? report.total > 0 && report.ok === 0 : report[status.value] > 0))
+    );
+    rows.replaceChildren(...matching.map(reportRow));
+    const pdfCount = new Set(matching.map(report => report.pdf)).size;
+    document.getElementById("count").textContent = `${pdfCount} ${pdfCount === 1 ? "report" : "reports"}`;
+    const empty = document.getElementById("empty");
+    empty.hidden = matching.length !== 0;
+    empty.textContent = reports.length ? "No reports match these filters." : "No saved PDF reports found.";
+  }
+
+  for (const filter of filters) filter.addEventListener("change", render);
+  render();
+</script>
+</html>

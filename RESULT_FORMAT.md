@@ -59,6 +59,15 @@ counter resets leave gaps. Engine activity shows running/waiting requests and
 KV-cache usage over time. Runtime and engine work show individual successful trials. Failed trials remain in
 tables and may appear in timelines. Reports read saved files only.
 
+On Linux, each service writes `services/<service>/cpu_samples.jsonl` independently
+of the HTTP metrics endpoint. CPU usage is the change in user and system CPU
+seconds divided by elapsed wall seconds. One fully busy core reads as 1.0.
+Each sample includes the service total and per-process PID, name and cores for
+the launcher and its descendants observed at both interval boundaries.
+Short-lived processes can be missed. Startup and shutdown are included.
+The standard report draws these samples in
+`reports/cpu_usage/<benchmark>/<scenario>/run_<repeat>.png`.
+
 Modal runs keep the same trial and report layout. `.provider/provider.json`
 records the sandbox ID, and `.provider/client.json` records public endpoints and
 remote path mappings. Service output and logs are downloaded into `services/`
@@ -77,8 +86,18 @@ percentiles or individual request traces. GPU timelines require valid GPU sample
 
 `reports_v2/` adds a compact comparison report alongside `reports/`:
 
-- `report.pdf`: two pages per benchmark in one combined PDF, with three
-  performance charts and four execution charts.
+- `report.pdf`: three pages per benchmark in one combined PDF, with performance,
+  execution, and CPU/GPU diagnostics. The diagnostic timelines show 5-second
+  sample means for leader CPU and vLLM's running plus waiting requests. GPU
+  utilization shows the highest per-device sample mean in each window. The
+  timelines use independent clocks. Missing samples are marked unavailable.
+  The header shows the model and recorded vLLM settings.
+  To report the number of input items, write a non-negative integer
+  `dataset_size` in `response.json`, or set it in the benchmark's `script_args`
+  or in `global_args` for a fixed dataset. A response's `dataset_size` or
+  `num_input_rows` takes precedence over `dataset.json`'s `selected_records`,
+  followed by configured values. Settings use saved trial arguments and service overrides when
+  available. Multiple recorded values are separated by a slash.
 - `images/<benchmark>/`: seven separate PNG charts, using the same values and
   colors as the PDF.
 - `pages/page_NN.png`: each page of `report.pdf` as a 200 dpi PNG, numbered as

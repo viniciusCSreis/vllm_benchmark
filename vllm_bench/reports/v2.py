@@ -12,6 +12,7 @@ from matplotlib.figure import Figure
 from matplotlib.ticker import FuncFormatter
 
 from ..metrics import difference
+from . import diagnostics
 from .data import engine_total
 
 INK = "#17343D"
@@ -35,10 +36,39 @@ CHARTS = [
     ("cache_hit_pct_by_worker", "Cache hit rate by worker", "Percent", 1),
 ]
 STACKED = {"prompt_tokens", "requests", "generation_tokens"}
+VLLM_ARGS = {
+    "max_num_seqs": "Max sequences",
+    "max_num_batched_tokens": "Max batched tokens",
+    "max_model_len": "Max model length",
+    "gpu_memory_utilization": "GPU memory utilization",
+    "dtype": "Dtype",
+    "tensor_parallel_size": "Tensor parallel size",
+    "pipeline_parallel_size": "Pipeline parallel size",
+    "quantization": "Quantization",
+    "enable_prefix_caching": "Prefix caching",
+    "enforce_eager": "Eager mode",
+}
 
 
 def read_json(path):
     return json.loads(path.read_text()) if path.exists() else {}
+
+
+def saved_count(data, *keys):
+    if isinstance(data, dict):
+        for key in keys:
+            value = data.get(key)
+            if type(value) is int and value >= 0:
+                return value
+    return None
+
+
+def read_count(path, *keys):
+    try:
+        return saved_count(read_json(path), *keys)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        # Interrupted trials can leave partially written metadata.
+        return None
 
 
 def time_to_first_token(directory, engines):
@@ -259,6 +289,8 @@ def draw_chart(axis, chart, groups, scenario_colors, engine_colors, show_legend=
             if key.endswith("tokens")
             else f"{value:.2f}%"
             if key == "cache_hit_pct"
+            else f"{value:,.0f}"
+            if key == "requests"
             else format_value(value),
             ha="center",
             color=INK,
@@ -277,7 +309,66 @@ def draw_chart(axis, chart, groups, scenario_colors, engine_colors, show_legend=
         )
 
 
-def page(data, benchmark, records, title, page_number, page_count, manifest):
+def benchmark_header(data, benchmark, records):
+    sizes = set()
+    models = set()
+    settings = {key: set() for key in VLLM_ARGS}
+    for record in records:
+        directory = data.directory(record)
+        context = read_json(directory / ".provider/client.json") or read_json(
+            directory / "client.json"
+        )
+        global_args = record["global_args"]
+        size = read_count(directory / "response.json", "dataset_size", "num_input_rows")
+        if size is None:
+            size = read_count(directory / "dataset.json", "selected_records")
+        if size is None:
+            size = saved_count(context.get("benchmark_args"), "dataset_size")
+        if size is None:
+            size = saved_count(global_args, "dataset_size")
+        if size is not None:
+            sizes.add(size)
+
+        overrides = context.get("service_args", {})
+        engine_groups = dict.fromkeys(
+            service["group"]
+            for service in context.get("services", [])
+            if service.get("metrics_path")
+        )
+        engine_args = [
+            {**global_args, **overrides.get(group, {})} for group in engine_groups
+        ] or [global_args]
+        for args in engine_args:
+            if model := args.get("model"):
+                models.add(model.rsplit("/", 1)[-1])
+            for key in VLLM_ARGS:
+                value = args.get(key)
+                if isinstance(value, (str, int, float)):
+                    if key == "gpu_memory_utilization" and type(value) in (int, float):
+                        formatted = f"{float(value) * 100:g}%"
+                    elif isinstance(value, bool):
+                        formatted = "on" if value else "off"
+                    elif isinstance(value, int):
+                        formatted = f"{value:,}"
+                    else:
+                        formatted = str(value)
+                    settings[key].add(formatted)
+
+    description = f"{benchmark} | {', '.join(sorted(models)) or 'Model not recorded'}"
+    if sizes:
+        counts = " / ".join(f"{size:,}" for size in sorted(sizes))
+        description += f" | Dataset size {counts}"
+    details = [
+        f"{label} {' / '.join(sorted(settings[key]))}".replace(
+            " ", "\N{NO-BREAK SPACE}"
+        )
+        for key, label in VLLM_ARGS.items()
+        if settings[key]
+    ]
+    return description, " | ".join(details)
+
+
+def page(data, title, page_number, page_count, manifest, header, notes):
     figure = Figure(figsize=(8.5, 11), facecolor="white")
     figure.text(
         0.075,
@@ -296,35 +387,29 @@ def page(data, benchmark, records, title, page_number, page_count, manifest):
         color=INK,
     )
     figure.text(0.075, 0.925, title, fontsize=21, weight="bold", color=INK)
-    models = list(
-        dict.fromkeys(
-            record["global_args"]["model"].split("/")[-1]
-            for record in records
-            if record["global_args"].get("model")
-        )
-    )
-    description = f"{benchmark} | {', '.join(models) or 'Model not recorded'}"
-    figure.text(0.075, 0.89, fill(description, 95), fontsize=9, color=INK, va="top")
+    description, settings = header
     provider = manifest.get("provider", "Not recorded")
-    figure.text(
-        0.075,
-        0.845,
-        f"Provider: {provider} | Saved metrics | Scenario comparisons",
-        fontsize=9,
-        color=MUTED,
-    )
+    header_y = 0.89
+    for text, color in (
+        (description, INK),
+        (f"vLLM settings  |  {settings}" if settings else "", MUTED),
+        (f"Provider {provider}", MUTED),
+    ):
+        if text:
+            wrapped = fill(text, 99, break_on_hyphens=False).replace(
+                "\N{NO-BREAK SPACE}", " "
+            )
+            wrapped = "\n".join(line.strip(" |") for line in wrapped.splitlines())
+            figure.text(0.075, header_y, wrapped, fontsize=9, color=color, va="top")
+            header_y -= 0.016 * len(wrapped.splitlines()) + 0.006
     figure.add_artist(
         mpl.lines.Line2D(
             [0.075, 0.925],
-            [0.825, 0.825],
+            [header_y, header_y],
             transform=figure.transFigure,
             color="#DDE5E9",
             linewidth=0.8,
         )
-    )
-    axes = figure.subplots(2, 2)
-    figure.subplots_adjust(
-        left=0.105, right=0.94, bottom=0.18, top=0.755, wspace=0.4, hspace=0.65
     )
     figure.add_artist(
         mpl.lines.Line2D(
@@ -335,15 +420,9 @@ def page(data, benchmark, records, title, page_number, page_count, manifest):
             linewidth=0.8,
         )
     )
-    notes = [
-        "Bars: mean of available successful trials. Dots: trials when n > 1.",
-        "Cache rates use query weights; TTFT uses observation counts across engines.",
-        "Prompts include cached tokens. Uncached tokens = prefix queries - cache hits.",
-        "N/A: missing data. Failed/cancelled trials appear only in summaries.",
-    ]
     for index, note in enumerate(notes):
         figure.text(0.075, 0.095 - index * 0.017, note, fontsize=7.2, color=MUTED)
-    return figure, axes.flat
+    return figure, header_y
 
 
 def generate(data):
@@ -375,6 +454,7 @@ def generate(data):
         ) as pdf:
             for index, benchmark in enumerate(benchmarks):
                 records = [r for r in data.records if r["benchmark"] == benchmark]
+                header = benchmark_header(data, benchmark, records)
                 selected = [row for row in rows if row["benchmark"] == benchmark]
                 engines = sorted(
                     {engine for row in selected for engine in row["engines"]},
@@ -414,40 +494,70 @@ def generate(data):
                     [
                         ("Coordinator performance", CHARTS[:3] + CHARTS[7:]),
                         ("Execution and result validity", CHARTS[3:7]),
+                        ("CPU and GPU diagnostics", None),
                     ]
                 ):
-                    number = index * 2 + offset + 1
-                    figure, axes = page(
+                    number = index * 3 + offset + 1
+                    notes = (
+                        diagnostics.NOTES
+                        if charts is None
+                        else (
+                            "Bars show means of available successful trials. "
+                            "Dots show repeats when n > 1.",
+                            "Cache rates use query weights. "
+                            "TTFT uses observation counts across engines.",
+                            "Prompts include cached tokens. "
+                            "Uncached tokens = prefix queries - cache hits.",
+                            "N/A indicates missing data.",
+                        )
+                    )
+                    figure, header_y = page(
                         data,
-                        benchmark,
-                        records,
                         title,
                         number,
-                        len(benchmarks) * 2,
+                        len(benchmarks) * 3,
                         manifest,
+                        header,
+                        notes,
                     )
-                    if offset == 1 and engine_colors:
-                        legend_rows = (len(engine_colors) + 3) // 4
-                        figure.legend(
-                            handles=engine_handles(engine_colors),
-                            loc="upper left",
-                            bbox_to_anchor=(0.105, 0.805),
-                            ncol=4,
-                            frameon=False,
-                            fontsize=8,
-                            borderaxespad=0,
-                            handlelength=1,
+                    if charts is None:
+                        diagnostics.draw(
+                            figure, header_y, data, records, scenario_colors
                         )
-                        figure.subplots_adjust(top=0.735 - legend_rows * 0.022)
-                    for axis, chart in zip(axes, charts):
-                        draw_chart(
-                            axis,
-                            chart,
-                            groups,
-                            scenario_colors,
-                            engine_colors,
-                            show_legend=False,
+                    else:
+                        axes = figure.subplots(2, 2)
+                        figure.subplots_adjust(
+                            left=0.105,
+                            right=0.94,
+                            bottom=0.18,
+                            top=header_y - 0.07,
+                            wspace=0.4,
+                            hspace=0.65,
                         )
+                        if offset == 1 and engine_colors:
+                            legend_rows = (len(engine_colors) + 3) // 4
+                            figure.legend(
+                                handles=engine_handles(engine_colors),
+                                loc="upper left",
+                                bbox_to_anchor=(0.105, header_y - 0.02),
+                                ncol=4,
+                                frameon=False,
+                                fontsize=8,
+                                borderaxespad=0,
+                                handlelength=1,
+                            )
+                            figure.subplots_adjust(
+                                top=header_y - 0.09 - legend_rows * 0.022
+                            )
+                        for axis, chart in zip(axes.flat, charts):
+                            draw_chart(
+                                axis,
+                                chart,
+                                groups,
+                                scenario_colors,
+                                engine_colors,
+                                show_legend=False,
+                            )
                     pdf.savefig(figure)
                     # The same page as an image, for documents that cannot
                     # embed a PDF.

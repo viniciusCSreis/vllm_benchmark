@@ -49,6 +49,7 @@ include = ["vllm_bench*"]
 
 [tool.setuptools.package-data]
 vllm_bench = ["py.typed"]
+"vllm_bench.reports" = ["viewer.html"]
 
 [tool.ruff]
 line-length = 88

@@ -107,7 +107,7 @@ class ReportTests(unittest.TestCase):
             self.assertTrue((output / "summary.csv").is_file())
             self.assertEqual(
                 sorted(path.name for path in (output / "pages").glob("*.png")),
-                ["page_01.png", "page_02.png", "page_03.png", "page_04.png"],
+                [f"page_{number:02d}.png" for number in range(1, 7)],
             )
             rows = json.loads((output / "summary.json").read_text())
             self.assertEqual(

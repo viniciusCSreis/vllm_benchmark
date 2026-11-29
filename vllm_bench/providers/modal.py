@@ -31,6 +31,30 @@ def modal_sdk():
     return modal
 
 
+def create_sandbox(modal, retry_timeout, **kwargs):
+    deadline = time.monotonic() + retry_timeout
+    while True:
+        try:
+            return modal.Sandbox.create(
+                "python3", "-m", "vllm_bench.providers.modal_runtime", **kwargs
+            )
+        except Exception as exc:
+            remaining = deadline - time.monotonic()
+            if (
+                "insufficient capacity to create sandbox" not in str(exc).lower()
+                or remaining <= 0
+            ):
+                raise
+            delay = min(30, remaining)
+            log(
+                f"Modal has insufficient capacity; retrying in {delay:.0f}s "
+                f"({remaining / 60:.0f} minutes left in retry window)."
+            )
+            time.sleep(delay)
+            if time.monotonic() >= deadline:
+                raise
+
+
 def remote_command(sandbox, *command):
     process = sandbox.exec(*command)
     stdout = process.stdout.read()
@@ -209,10 +233,9 @@ class ModalProvider(Provider):
                 raise ValueError(f"Volume mount {path} overlaps the model cache")
             volumes[path] = modal.Volume.from_name(name, create_if_missing=False)
         with modal.enable_output():
-            sandbox = modal.Sandbox.create(
-                "python3",
-                "-m",
-                "vllm_bench.providers.modal_runtime",
+            sandbox = create_sandbox(
+                modal,
+                settings.capacity_retry_timeout,
                 app=self.app
                 if self.app is not None
                 else modal.App.lookup(settings.app, create_if_missing=True),

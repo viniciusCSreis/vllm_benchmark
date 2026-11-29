@@ -5,6 +5,7 @@ import json
 
 from . import (
     cache_hits,
+    cpu_usage,
     engine_activity,
     engine_work,
     gpu_usage,
@@ -24,6 +25,7 @@ REPORTS = [
     tokens,
     throughput,
     cache_hits,
+    cpu_usage,
     engine_work,
     engine_activity,
     gpu_usage,

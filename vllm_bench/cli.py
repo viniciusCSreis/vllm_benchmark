@@ -131,7 +131,16 @@ def main():
         help="Regenerate reports and reports_v2 (PDF and PNGs) from saved files",
     )
     report.add_argument("directory", type=Path)
-    for command in [up, down, run, single, report]:
+    viewer = commands.add_parser(
+        "view_reports", help="Browse saved benchmark reports in your web browser"
+    )
+    viewer.add_argument(
+        "--reports",
+        type=Path,
+        default=Path("results"),
+        help="Directory to search for reports (default: results)",
+    )
+    for command in [up, down, run, single, report, viewer]:
         command.add_argument(
             "--current-dir",
             type=Path,
@@ -165,6 +174,15 @@ def main():
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, interrupt)
     root = args.current_dir.resolve()
+    if args.command == "view_reports":
+        from .reports.viewer import view_reports
+
+        try:
+            view_reports((root / args.reports).resolve())
+        except OSError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        return 0
     config_path = resolve_config(root / ".vllm_bench/configs" / args.config)
     state_path = root / ".vllm_bench/state.json"
     try:
